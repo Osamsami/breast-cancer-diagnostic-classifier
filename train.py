@@ -1,93 +1,62 @@
-"""Train a K-Nearest Neighbors classifier on the Wisconsin Diagnostic Breast
-Cancer dataset and persist it to disk.
-
-This mirrors the modeling steps in project.ipynb (drop unused columns,
-encode the target, scale features, fit a KNN classifier with k=9) as a
-standalone, reproducible script that the Streamlit app and CI pipeline
-can rely on.
-
-Usage:
-    python train.py
-"""
-
+"""Nested KNN evaluation on WDBC. Keep the original demo artifacts intact."""
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    f1_score,
-    precision_score,
-    recall_score,
-)
-from sklearn.model_selection import train_test_split
+from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-DATA_PATH = Path(__file__).parent / "data.csv"
-MODEL_DIR = Path(__file__).parent / "models"
-MODEL_PATH = MODEL_DIR / "knn_model.joblib"
-SCALER_PATH = MODEL_DIR / "scaler.joblib"
-
-N_NEIGHBORS = 9
-TEST_SIZE = 0.3
-RANDOM_STATE = 70
+ROOT = Path(__file__).parent
 
 
-def load_data(path: Path = DATA_PATH) -> pd.DataFrame:
-    """Load the dataset and drop columns that aren't model features."""
-    df = pd.read_csv(path)
-    df = df.drop(columns=["id", "Unnamed: 32"], errors="ignore")
-    df["diagnosis"] = df["diagnosis"].map({"M": 1, "B": 0})
-    return df
+def load_data():
+    df = pd.read_csv(ROOT / "data.csv").drop(columns=["id", "Unnamed: 32"], errors="ignore")
+    y = df.pop("diagnosis").map({"M": 1, "B": 0})
+    if y.isna().any() or not np.isfinite(df.to_numpy()).all():
+        raise ValueError("Check feature values and diagnosis labels")
+    return df, y
 
 
-def train(df: pd.DataFrame):
-    """Split, scale, and fit the KNN classifier. Returns the fitted model,
-    scaler, and the test split for evaluation."""
-    X = df.drop(columns=["diagnosis"])
-    y = df["diagnosis"]
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=TEST_SIZE, random_state=RANDOM_STATE
+def select(x, y):
+    pipeline = Pipeline([("scale", StandardScaler()), ("knn", KNeighborsClassifier())])
+    search = GridSearchCV(
+        pipeline, {"knn__n_neighbors": range(1, 21)},
+        cv=StratifiedKFold(5, shuffle=True, random_state=71),
+        scoring="accuracy", error_score="raise"
     )
-
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_test_scaled = scaler.transform(X_test)
-
-    model = KNeighborsClassifier(n_neighbors=N_NEIGHBORS)
-    model.fit(X_train_scaled, y_train)
-
-    return model, scaler, X_test_scaled, y_test, list(X.columns)
+    return search.fit(x, y).best_estimator_
 
 
-def evaluate(model, X_test_scaled, y_test) -> None:
-    y_pred = model.predict(X_test_scaled)
-    print(f"Accuracy:  {accuracy_score(y_test, y_pred):.4f}")
-    print(f"Precision: {precision_score(y_test, y_pred):.4f}")
-    print(f"Recall:    {recall_score(y_test, y_pred):.4f}")
-    print(f"F1-score:  {f1_score(y_test, y_pred):.4f}")
-    print()
-    print(
-        classification_report(
-            y_test, y_pred, target_names=["Benign", "Malignant"]
-        )
-    )
+def evaluate(x, y):
+    outer = StratifiedKFold(5, shuffle=True, random_state=70)
+    predictions = np.full(len(y), -1)
+    for train, test in outer.split(x, y):
+        assert not np.intersect1d(train, test).size
+        assert np.all(predictions[test] == -1)
+        model = select(x.iloc[train], y.iloc[train])
+        assert model["scale"].n_samples_seen_ == len(train)
+        predictions[test] = model.predict(x.iloc[test])
+        print(len(test), model["knn"].n_neighbors, np.mean(predictions[test] == y.iloc[test]))
+    assert (predictions >= 0).all()
+    print(confusion_matrix(y, predictions))
+    print(classification_report(y, predictions, digits=5))
+    return predictions
 
 
-def main() -> None:
-    df = load_data()
-    model, scaler, X_test_scaled, y_test, feature_names = train(df)
-    evaluate(model, X_test_scaled, y_test)
-
-    MODEL_DIR.mkdir(exist_ok=True)
-    joblib.dump(model, MODEL_PATH)
-    joblib.dump(scaler, SCALER_PATH)
-    joblib.dump(feature_names, MODEL_DIR / "feature_names.joblib")
-    print(f"\nSaved model to {MODEL_PATH}")
-    print(f"Saved scaler to {SCALER_PATH}")
+def main():
+    x, y = load_data()
+    evaluate(x, y)
+    demo = select(x, y)
+    folder = ROOT / "models" / "nested"
+    folder.mkdir(parents=True, exist_ok=True)
+    joblib.dump(demo["scale"], folder / "scaler.joblib")
+    joblib.dump(demo["knn"], folder / "knn_model.joblib")
+    joblib.dump(list(x.columns), folder / "feature_names.joblib")
+    print("Full-data demo k", demo["knn"].n_neighbors)
 
 
 if __name__ == "__main__":

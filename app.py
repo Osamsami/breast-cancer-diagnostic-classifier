@@ -5,7 +5,7 @@ values for the 30 clinical features (pre-filled with dataset averages) to
 get a live malignant/benign prediction.
 
 Usage:
-    python train.py   # once, to produce models/*.joblib
+    python train.py   # once, to produce models/nested/*.joblib
     streamlit run app.py
 """
 
@@ -15,7 +15,7 @@ import joblib
 import numpy as np
 import streamlit as st
 
-MODEL_DIR = Path(__file__).parent / "models"
+MODEL_DIR = Path(__file__).parent / "models" / "nested"
 MODEL_PATH = MODEL_DIR / "knn_model.joblib"
 SCALER_PATH = MODEL_DIR / "scaler.joblib"
 FEATURE_NAMES_PATH = MODEL_DIR / "feature_names.joblib"
@@ -89,7 +89,8 @@ def render_form() -> dict:
 
 def main() -> None:
     st.set_page_config(page_title="Breast Cancer Diagnostic Classifier", page_icon="🩺")
-    st.title("Breast Cancer Diagnostic Classifier")
+    st.title("WDBC classification exercise")
+    st.warning("For dataset exploration only. Do not use for medical decisions.")
     st.write(
         "Enter clinical measurements from a fine needle aspirate (FNA) below "
         "to get a prediction from a K-Nearest Neighbors model trained on the "
@@ -100,7 +101,7 @@ def main() -> None:
     if not MODEL_PATH.exists():
         st.error(
             "No trained model found. Run `python train.py` first to create "
-            "models/knn_model.joblib."
+            "models/nested/knn_model.joblib."
         )
         return
 
@@ -114,9 +115,9 @@ def main() -> None:
         proba = model.predict_proba(scaled)[0]
 
         if prediction == 1:
-            st.error(f"Prediction: **Malignant** (confidence: {proba[1]:.1%})")
+            st.error(f"Prediction: **Malignant** (neighbor vote: {proba[1]:.1%})")
         else:
-            st.success(f"Prediction: **Benign** (confidence: {proba[0]:.1%})")
+            st.success(f"Prediction: **Benign** (neighbor vote: {proba[0]:.1%})")
 
         st.caption(
             "This is a portfolio demo, not a medical device. Do not use it "

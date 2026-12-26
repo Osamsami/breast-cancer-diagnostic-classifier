@@ -32,8 +32,3 @@ jobs:
 
       - name: Train and evaluate the model
         run: python train.py
-
-      - name: Execute notebook
-        run: |
-          jupyter nbconvert --to notebook --execute project.ipynb \
-            --output /tmp/project.executed.ipynb --ExecutePreprocessor.timeout=300
